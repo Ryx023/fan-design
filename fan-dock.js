@@ -23,7 +23,12 @@
 const FAN_DOCK_SHELL = `
 <div class="vdock" data-dir="right" role="group" aria-label="悬浮导航" aria-expanded="false">
   <button class="vdock__hub" type="button" aria-haspopup="true" aria-label="滑动选择平台 / 栏目 / 内容">
-    <svg class="vdock__hub-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    <span class="vdock__hub-status" aria-hidden="true">
+      <svg class="vdock__hub-pf" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></svg>
+      <span class="vdock__hub-feed"></span>
+    </span>
+    <svg class="vdock__hub-x" viewBox="0 0 24 24" fill="none" stroke="currentColor"
          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M12 5v14M5 12h14"/>
     </svg>
@@ -80,6 +85,8 @@ function createFanDock(host, opts = {}) {
   const dock = host.querySelector('.vdock');
   const hub = dock.querySelector('.vdock__hub');
   const hubBadge = hub.querySelector('.vdock__hub-badge');
+  const hubPf = hub.querySelector('.vdock__hub-pf');       // current-platform icon (brand)
+  const hubFeed = hub.querySelector('.vdock__hub-feed');   // current content (feed) label
   const crumb = host.querySelector('.vdock__crumb');
 
   /* ── arc-title ring · three curved labels around the FAB, each at its own
@@ -162,7 +169,7 @@ function createFanDock(host, opts = {}) {
   });
   const pill = document.createElement('div');
   pill.className = 'vdock__hint-pill';
-  pill.textContent = '下滑 平台 · 左滑 栏目 · 上滑 内容';
+  pill.textContent = '点击展开 · 滑动选 平台 / 栏目 / 内容';
   hint.appendChild(pill);
   dock.appendChild(hint);
 
@@ -183,6 +190,7 @@ function createFanDock(host, opts = {}) {
 
   /* ── state · where the player actually is (platform › section › feed) ── */
   let openDir = null;                                 // null closed · 'down'|'left'|'up'
+  let armed = false;                                  // expanded (FAB+ring) but no fan yet · tap-then-swipe
   let current = { platform: 'douyin', section: 'home', feed: 'recommend' };
   const itemLabel = (id) => {
     for (const g of LEVELS) { const it = g.items.find(x => x.id === id); if (it) return it.label; }
@@ -190,12 +198,19 @@ function createFanDock(host, opts = {}) {
   };
 
   function paint() {
-    dock.setAttribute('aria-expanded', openDir ? 'true' : 'false');
+    const expanded = !!(openDir || armed);
+    dock.setAttribute('aria-expanded', expanded ? 'true' : 'false');
     dock.dataset.open = openDir || '';              // drives the arc-title highlight
-    hub.setAttribute('aria-label', openDir ? '收起导航' : '滑动选择平台 / 栏目 / 内容');
+    hub.setAttribute('aria-label', expanded ? '收起导航' : '展开导航');
     const p = LEVELS[0].items.find(x => x.id === current.platform);
     hubBadge.hidden = !p;
     if (p) hubBadge.style.background = p.brand;
+    // FAB status · current platform icon (brand) + current content (feed) label
+    if (p) {
+      hubPf.innerHTML = ICONS[p.icon] || '';
+      hubPf.style.color = p.brand;
+      hubFeed.textContent = itemLabel(current.feed);
+    }
     crumbSegs[0].textContent = itemLabel(current.platform);
     crumbSegs[1].textContent = itemLabel(current.section);
     crumbSegs[2].textContent = itemLabel(current.feed);
@@ -214,21 +229,37 @@ function createFanDock(host, opts = {}) {
   function openLevel(dir) {
     hideHint();
     buzz(8);
+    armed = false;                                   // a fan supersedes the armed state
     openDir = dir;
     paint();
     groups[dir]?.chips[0]?.focus({ preventScroll: true });
   }
-  function close() {
-    if (!openDir) return;
-    buzz(6);
+  /* tap from the tucked state → fully expand the FAB + arc ring (armed), so
+     the user sees the compass, THEN swipes a direction to open that fan. */
+  function arm() {
+    hideHint();
+    buzz(8);
+    armed = true;
     openDir = null;
     paint();
   }
-  function navigate(platformId, sectionId, feedId) {
+  function close() {
+    if (!openDir && !armed) return;
+    buzz(6);
+    openDir = null;
+    armed = false;
+    paint();
+  }
+  /* navigate commits instantly (state + toast) but can HOLD the fan open a
+     beat so the pod's confirmation ripple is actually seen before it fades. */
+  let closeT = null;
+  function navigate(platformId, sectionId, feedId, hold = 0) {
     current = { platform: platformId, section: sectionId, feed: feedId };
     buzz(14);
     opts.onNavigate && opts.onNavigate(itemLabel(platformId), itemLabel(sectionId), itemLabel(feedId));
-    close();
+    if (closeT) { clearTimeout(closeT); closeT = null; }
+    if (hold) closeT = setTimeout(close, hold);
+    else close();
   }
 
   /* ── the FAB · a 3-way joystick · swipe direction = level ── */
@@ -258,7 +289,8 @@ function createFanDock(host, opts = {}) {
     e.stopPropagation();
     hideHint();
     if (swiped) { swiped = false; return; }          // ignore the synthetic click after a swipe
-    if (openDir) close(); else openLevel('down');    // tap = quick access to platforms
+    if (openDir || armed) close();                   // tap collapses the expanded hub
+    else arm();                                      // tap from tucked → expand FAB + ring (no fan yet)
   });
 
   /* ── the pods · act on tap · routed by which level they belong to ── */
@@ -267,30 +299,40 @@ function createFanDock(host, opts = {}) {
       chip.addEventListener('click', e => {
         e.stopPropagation();
         hideHint();
+        // confirmation ripple · re-triggerable on rapid taps
+        chip.classList.remove('is-picked');
+        void chip.offsetWidth;                       // force reflow → restart the animation
+        chip.classList.add('is-picked');
+        clearTimeout(chip._rippleT);
+        chip._rippleT = setTimeout(() => chip.classList.remove('is-picked'), 420);
         const id = chip.dataset.item;
-        if (index === 0)      navigate(id, 'home', 'recommend');           // platform → its home
-        else if (index === 1) {                                           // section
-          if (id === 'search') { buzz(14); opts.onAction && opts.onAction('search'); close(); }
-          else navigate(current.platform, id, 'recommend');               // default feed
+        if (index === 0)      navigate(id, 'home', 'recommend', 160);        // platform → its home
+        else if (index === 1) {                                             // section
+          if (id === 'search') {
+            buzz(14); opts.onAction && opts.onAction('search');
+            if (closeT) { clearTimeout(closeT); closeT = null; }
+            closeT = setTimeout(close, 160);                                // let the ripple show
+          }
+          else navigate(current.platform, id, 'recommend', 160);            // default feed
         }
-        else                  navigate(current.platform, current.section, id); // feed
+        else                  navigate(current.platform, current.section, id, 160); // feed
       });
     });
   });
 
   /* ── outside tap + keyboard ── */
   document.addEventListener('click', e => {
-    if (openDir && !dock.contains(e.target)) close();
+    if ((openDir || armed) && !dock.contains(e.target)) close();
     if (dock.classList.contains('is-hint') && !dock.contains(e.target)) hideHint();
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' || e.key === 'Backspace') {
-      if (openDir) { e.preventDefault(); close(); hub.focus(); }
+      if (openDir || armed) { e.preventDefault(); close(); hub.focus(); }
       return;
     }
     const map = { ArrowDown: 'down', ArrowLeft: 'left', ArrowUp: 'up' };
     if (map[e.key]) { e.preventDefault(); openLevel(map[e.key]); return; }
-    if (e.key === 'ArrowRight') { if (openDir) { e.preventDefault(); close(); } return; }
+    if (e.key === 'ArrowRight') { if (openDir || armed) { e.preventDefault(); close(); } return; }
     if ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.classList.contains('vdock__chip')) {
       e.preventDefault(); document.activeElement.click();
     }
@@ -299,7 +341,7 @@ function createFanDock(host, opts = {}) {
   dock.setLive = () => {};
   paint();                                            // render breadcrumb + marks on load
   setTimeout(showHint, 600);                          // first-run affordance
-  return { dock, open: () => openLevel('down'), close,
-           isOpen: () => !!openDir, level: () => openDir,
+  return { dock, open: () => openLevel('down'), close, arm,
+           isOpen: () => !!(openDir || armed), level: () => openDir,
            current: () => ({ ...current }) };
 }

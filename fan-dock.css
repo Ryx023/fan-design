@@ -56,19 +56,27 @@
   position: absolute; z-index: 60;               /* floats above the player */
   width: var(--vd-fab); height: var(--vd-fab);
   pointer-events: none;                          /* the container never blocks the video */
+  transition: transform .32s var(--vd-ease);      /* tuck → slide-out when triggered */
 }
 /* (the container stays click-through; the interactive elements re-enable it) */
 
 /* ── layout · which side the FAB hugs. The FAB sits high enough that the
-      down-fan (platforms) clears the player's own control bar. ── */
+      down-fan (platforms) clears the player's own control bar.
+      When CLOSED the dock tucks half-off the edge (peek); when a fan opens
+      it slides fully in. `--vd-tuck` is half the FAB plus its edge inset. ── */
 .vdock[data-dir="right"] {
+  --vd-tuck: 48px;                               /* 56px FAB @ 20px inset → 28px visible / 28px off */
   right: calc(env(safe-area-inset-right, 0px) + 20px);
   bottom: calc(env(safe-area-inset-bottom, 0px) + 188px);
+  transform: translateX(var(--vd-tuck));         /* closed · half-hidden at the right edge */
 }
 .vdock[data-dir="left"] {
+  --vd-tuck: -48px;
   left: calc(env(safe-area-inset-left, 0px) + 20px);
   bottom: calc(env(safe-area-inset-bottom, 0px) + 188px);
+  transform: translateX(var(--vd-tuck));         /* closed · half-hidden at the left edge */
 }
+.vdock[aria-expanded="true"] { transform: translateX(0); }   /* open · slide fully in */
 
 /* ── the FAB · a 3-way joystick · no tap-highlight, no scroll hijack ── */
 .vdock__hub {
@@ -97,13 +105,41 @@
                 inset 0 0 0 1px var(--vd-hair);
   }
 }
-.vdock__hub svg { width: 24px; height: 24px; position: relative; z-index: 1; transition: transform .45s var(--vd-ease); }
-/* the "+" morphs into "×" while any level is open */
-.vdock[aria-expanded="true"] .vdock__hub svg { transform: rotate(45deg); }
+/* the FAB's two faces · closed = status (platform icon + content label),
+   open = close "×". The × is a "+" drawn path rotated 45° to read as ×. */
+.vdock__hub-status {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1px; position: relative; z-index: 1;
+  transition: transform .3s var(--vd-ease), opacity .18s var(--vd-ease);
+}
+.vdock__hub-pf { width: 17px; height: 17px; }
+.vdock__hub-feed { font-size: 7.5px; font-weight: 600; letter-spacing: .04em; color: var(--vd-mute); line-height: 1; }
+.vdock__hub-x {
+  width: 22px; height: 22px; position: absolute; z-index: 1;
+  transform: rotate(45deg) scale(.5);
+  opacity: 0;
+  transition: opacity .18s var(--vd-ease), transform .25s var(--vd-ease);
+}
+/* closed + tucked → the status sits in the VISIBLE (inner) half of the FAB */
+.vdock[data-dir="right"][aria-expanded="false"] .vdock__hub-status { transform: translateX(-13px); }
+.vdock[data-dir="left"][aria-expanded="false"]  .vdock__hub-status { transform: translateX(13px); }
+/* open → swap the status for the close × */
+.vdock[aria-expanded="true"] .vdock__hub-status { opacity: 0; }
+.vdock[aria-expanded="true"] .vdock__hub-x { opacity: 1; transform: rotate(45deg) scale(1); }
 .vdock[aria-expanded="true"] .vdock__hub {
   box-shadow: 0 10px 30px -8px var(--vd-shadow), 0 0 0 6px var(--vd-glow-ring),
               inset 0 0 0 1px var(--vd-hair);
 }
+
+/* ── hub recoil · when a fan blooms in, the FAB is "pushed away" from the
+      bloom direction, then springs back with a small overshoot. One keyframe
+      per direction so switching between fans restarts the motion cleanly. ── */
+.vdock[data-open="down"] .vdock__hub { animation: vd-nudge-down .55s var(--vd-ease); }
+.vdock[data-open="left"] .vdock__hub { animation: vd-nudge-left  .55s var(--vd-ease); }
+.vdock[data-open="up"]   .vdock__hub { animation: vd-nudge-up    .55s var(--vd-ease); }
+@keyframes vd-nudge-down { 0% { transform: translate(0,0); } 30% { transform: translate(0,-8px); } 68% { transform: translate(0,2.4px); } 100% { transform: translate(0,0); } }
+@keyframes vd-nudge-left { 0% { transform: translate(0,0); } 30% { transform: translate(8px,0); } 68% { transform: translate(-2.4px,0); } 100% { transform: translate(0,0); } }
+@keyframes vd-nudge-up   { 0% { transform: translate(0,0); } 30% { transform: translate(0,8px); } 68% { transform: translate(0,-2.4px); } 100% { transform: translate(0,0); } }
 
 /* the current-platform badge on the FAB */
 .vdock__hub .vdock__hub-badge {
@@ -122,7 +158,10 @@
   transform: translate(-50%, -50%);
   pointer-events: none;
   overflow: visible;
+  opacity: 1;
+  transition: opacity .2s var(--vd-ease);
 }
+.vdock[aria-expanded="false"] .vdock__ring { opacity: 0; }   /* compass only while open */
 .vdock__ring-title {
   font-family: inherit; font-size: 7px; font-weight: 600; letter-spacing: .08em;
   fill: var(--vd-mute);
@@ -180,6 +219,24 @@
 }
 @media (hover: hover) {
   .vdock__chip:hover { background: color-mix(in srgb, var(--vd-accent) 8%, var(--vd-surface-2)); }
+}
+
+/* ── pod confirmation · a quick accent ring flashes out from the tapped pod
+      (ripple) with a glow so it stays legible as the fan fades away. The fan
+      holds open ~160ms (JS) so the flash is actually seen before it closes. ── */
+.vdock__chip::before {
+  content: ""; position: absolute; inset: -3px;
+  border-radius: 99px;
+  border: 2.5px solid var(--vd-accent);
+  box-shadow: 0 0 16px 2px var(--vd-glow);
+  opacity: 0;
+  transform: scale(.72);
+  pointer-events: none;
+}
+.vdock__chip.is-picked::before { animation: vd-ripple .42s ease-out; }
+@keyframes vd-ripple {
+  0%   { opacity: 1;   transform: scale(.72); }
+  100% { opacity: 0;   transform: scale(1.45); }
 }
 
 /* brand pods · level-1 platforms wear their brand (tinted, not a solid block) */
@@ -256,7 +313,8 @@
   50%      { opacity: 1; }
 }
 .vdock__hint-pill {
-  position: absolute; top: calc(100% + 8px); right: 0;
+  position: absolute; top: 50%; transform: translateY(-50%);
+  right: calc(100% + 10px);                       /* right-edge FAB → pill sits inward, never clips */
   font-size: 9px; font-weight: 600; letter-spacing: .02em;
   white-space: nowrap;
   color: var(--vd-on-surf);
@@ -265,12 +323,15 @@
   padding: 4px 10px; border-radius: 99px;
   box-shadow: 0 8px 20px -8px var(--vd-shadow);
 }
+.vdock[data-dir="left"] .vdock__hint-pill { right: auto; left: calc(100% + 10px); }
 
 /* ── reduced motion · terminal states, nothing depends on a tween ── */
 @media (prefers-reduced-motion: reduce) {
-  .vdock__hub, .vdock__fan, .vdock__chip, .vdock__crumb, .vdock__hint, .vdock__crumb-seg {
+  .vdock, .vdock__hub, .vdock__fan, .vdock__chip, .vdock__crumb, .vdock__hint, .vdock__crumb-seg, .vdock__ring, .vdock__hub-status, .vdock__hub-x {
     transition-duration: .01ms !important;
     transition-delay: 0s !important;
   }
   .vdock__hint-chev { animation: none; opacity: .7; }
+  .vdock[data-open] .vdock__hub { animation: none; }   /* no recoil */
+  .vdock__chip.is-picked::before { animation: none; opacity: 0; }  /* no ripple */
 }
