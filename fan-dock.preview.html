@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0f1519">
+<title>Fan Dock · 悬浮导航仓 · 三级平铺 — 手机视频播放器悬浮组件</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+SC:wght@300;400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="fan-dock.css">
+<style>
+  /* preview-only chrome · not part of the component */
+  :root { --page:#0a0e11; --line:rgba(157,183,187,.14); --ink:#edf4f4; --muted:#8fa2a7; --accent:#46d9b4;
+           --ease:cubic-bezier(.32,.86,.28,1); }
+  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+  html, body { height:100%; overflow-x:clip; }
+  body {
+    background:#0a0e11; color:var(--ink);
+    font-family:"Noto Sans SC","Archivo",-apple-system,"PingFang SC",sans-serif;
+    display:flex; align-items:center; justify-content:center; overflow:hidden;
+  }
+  @media (min-width:560px){
+    body{ background:radial-gradient(120% 90% at 50% 0%, #12242b 0%, #0a0e11 64%); }
+    .stage{ width:406px; height:min(880px,94vh); border-radius:46px; overflow:hidden;
+            border:1px solid rgba(255,255,255,.08);
+            box-shadow:0 46px 120px -30px rgba(0,0,0,.9), 0 0 0 10px #0c1418; }
+  }
+  .stage{ position:relative; width:100%; height:100%; overflow:hidden; background:#000; }
+
+  /* ── the player, so the dock has something to float over ── */
+  .player{ position:absolute; inset:0; }
+  .player .media{ position:absolute; inset:0;
+    background:
+      radial-gradient(120% 80% at 70% 20%, rgba(70,217,180,.22), transparent 55%),
+      radial-gradient(90% 70% at 20% 90%, rgba(255,180,58,.16), transparent 60%),
+      linear-gradient(160deg, #10202a 0%, #0a1216 55%, #070c0e 100%);
+  }
+  .player .media::after{ content:""; position:absolute; inset:0; opacity:.5;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+  .player .title{ position:absolute; top:calc(env(safe-area-inset-top) + 40px); left:22px; right:22px; }
+  .player .title h2{ font-family:"Archivo",sans-serif; font-weight:800; font-size:20px; letter-spacing:-.02em; }
+  .player .title small{ font-family:"JetBrains Mono",monospace; font-size:10px; color:var(--muted); letter-spacing:.14em; }
+  .player .time{ position:absolute; top:calc(env(safe-area-inset-top) + 96px); left:22px;
+    font-family:"JetBrains Mono",monospace; font-size:11px; color:var(--muted); }
+  .player .time b{ color:var(--ink); font-weight:500; }
+  /* player's own bottom control bar · the dock floats just above it */
+  .player .bar{ position:absolute; left:0; right:0; bottom:0;
+    height:calc(env(safe-area-inset-bottom) + 74px);
+    background:linear-gradient(0deg, rgba(7,12,14,.9) 0%, rgba(7,12,14,0) 100%);
+    display:flex; align-items:center; gap:16px; padding:0 20px calc(env(safe-area-inset-bottom) + 16px); }
+  .player .bar .prog{ flex:1; height:4px; border-radius:99px; background:rgba(237,244,244,.18); overflow:hidden; }
+  .player .bar .prog i{ display:block; height:100%; width:38%; background:var(--accent); border-radius:inherit; }
+  .player .bar .ic{ width:40px; height:40px; border-radius:99px; display:grid; place-items:center;
+    background:rgba(237,244,244,.06); color:var(--ink); }
+  .player .bar .ic svg{ width:20px; height:20px; }
+  .player .bar .vol{ width:52px; height:40px; display:grid; place-items:center; color:var(--muted); }
+  .player .bar .vol svg{ width:20px; height:20px; }
+
+  /* toast feedback so a tap visibly does something · top-center, clear of the breadcrumb */
+  .toast{ position:absolute; left:50%; top:calc(env(safe-area-inset-top) + 130px); z-index:70;
+    transform:translateX(-50%) translateY(-12px); opacity:0; pointer-events:none;
+    background:rgba(26,35,42,.92); border:1px solid var(--line); color:var(--ink);
+    font-family:"JetBrains Mono",monospace; font-size:11px; letter-spacing:.04em;
+    padding:9px 14px; border-radius:99px; backdrop-filter:blur(8px);
+    transition:opacity .24s var(--ease), transform .24s var(--ease); }
+  .toast.on{ opacity:1; transform:translateX(-50%) translateY(0); }
+
+  .home-ind{ position:absolute; left:50%; bottom:calc(env(safe-area-inset-bottom) + 5px); z-index:90;
+    transform:translateX(-50%); width:118px; height:4px; border-radius:99px;
+    background:rgba(237,244,244,.16); }
+
+  .legend{ position:absolute; left:14px; bottom:calc(env(safe-area-inset-bottom) + 100px); z-index:30;
+    font-family:"JetBrains Mono",monospace; font-size:9px; color:var(--muted); line-height:1.9;
+    letter-spacing:.04em; max-width:42ch; }
+  .legend b{ color:var(--accent); font-weight:500; }
+
+  @media (prefers-reduced-motion:reduce){
+    *{ animation-duration:.01ms!important; transition-duration:.01ms!important; }
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="player">
+    <div class="media"></div>
+    <div class="title">
+      <h2>城市 · 夜行</h2>
+      <small>SEASON 02 · EP 07 · 4K</small>
+    </div>
+    <div class="time"><b>08:42</b> / 24:30</div>
+
+    <div class="bar">
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="none"/></svg></div>
+      <div class="prog"><i></i></div>
+      <div class="vol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/><path d="M17 9.5a4 4 0 010 5M19.5 7a7 7 0 010 10"/></svg></div>
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8V5h3M19 8V5h-3M5 16v3h3M19 16v3h-3"/><rect x="8" y="8" width="8" height="8" rx="1.5"/></svg></div>
+    </div>
+  </div>
+
+  <div class="legend" id="legend">
+    <b>悬浮导航仓 · 方向扇</b><br>
+    主钮是操纵杆：<b>下滑=平台扇</b>（下方）· <b>左滑=栏目扇</b>（左侧）· <b>上滑=内容扇</b>（上方）<br>
+    每扇 3 个 <b>小圆钮</b>（46px）· 以主钮为圆心扇形展开 · 点 = 直达<br>
+    搜索为动作（虚线）· 点主钮 / 空白 / Esc / 右滑 = 收起
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div class="home-ind"></div>
+</div>
+
+<script src="fan-dock.js"></script>
+<script>
+  const stage = document.querySelector('.stage');
+  const toast = document.getElementById('toast');
+
+  const dock = createFanDock(stage, {
+    onNavigate: (platform, section, feed) => {
+      showToast(`已进入 ${platform} › ${section} › ${feed}`);
+    },
+    onAction: (action) => {
+      showToast(`打开 ${action === 'search' ? '搜索' : action}`);
+    }
+  });
+
+  let t;
+  function showToast(msg){
+    toast.textContent = msg;
+    toast.classList.add('on');
+    clearTimeout(t);
+    t = setTimeout(() => toast.classList.remove('on'), 1600);
+  }
+
+  window.__fanDock = dock;   // expose for host apps + the preview's own controls
+  // (arrow-key pod navigation + Enter selection live inside the component)
+</script>
+</body>
+</html>

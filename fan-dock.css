@@ -1,0 +1,276 @@
+/* finesse · component: fan-dock · register=h5 (mobile video player)
+ * a gesture-driven radial hub: the FAB is a 3-way joystick whose menus are
+ * small FANS that bloom around the FAB as their centre.
+ *   · swipe DOWN → platforms fan below      (抖音 / 红果短剧 / B站)
+ *   · swipe LEFT → sections fan to the left (首页 / 搜索 / 历史)
+ *   · swipe UP   → feeds fan above          (推荐 / 精选 / 直播)
+ * The gesture direction picks the level; the fan opens in that direction,
+ * tilted toward the screen centre so it never spills off the edge. Pods are
+ * 44px (≥ touch guideline) and ride an arc at radius 76 around the hub, kept
+ * upright. Pods bloom out from the hub onto the arc (registered --vd-radius
+ * tween, staggered).
+ *
+ * states: closed · down | left | up · active(±) · focus-visible · reduced-motion
+ * tokens: self-contained block below (no surrounding design system yet)
+ *
+ * Usage: <div class="vdock" data-dir="right"></div>
+ *   - data-dir  "left" | "right"   which side the FAB sits on
+ */
+
+/* registers the arc radius so pods can slide from the hub onto the arc.
+   A discrete custom-property step would snap; this interpolates smoothly,
+   which is what lets the bloom animation travel from hub to arc. */
+@property --vd-radius {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 10px;
+}
+
+.vdock {
+  /* ── neutral ramp · tinted toward the accent's teal (no #fff / #000) ── */
+  --vd-bg:        #0f1519;                       /* deep near-black, the page around the player */
+  --vd-surface:   #1a232a;                       /* FAB + chip fill · one step up */
+  --vd-surface-2: #243139;                       /* pressed fill · two steps up */
+  --vd-on-surf:   #edf4f4;                       /* icon + label on the surface · cool white */
+  --vd-mute:      #8fa2a7;                       /* secondary text · ≥4.5:1 on --vd-surface */
+  --vd-hair:      rgba(157,183,187,.16);         /* translucent border · never a hard line */
+  --vd-glow:      rgba(70,217,180,.5);          /* accent glow · tinted, not black */
+  --vd-glow-ring: rgba(70,217,180,.14);          /* accent ring around the open FAB */
+  --vd-shadow:    rgba(6,10,12,.55);            /* FAB drop · tinted */
+  --vd-dim:       rgba(9,14,17,.4);             /* (available if a host wants a scrim) */
+
+  /* accent + semantic */
+  --vd-accent:    #46d9b4;                       /* owns the dock · teal-mint */
+  --vd-accent-2:  #ffb43a;                       /* live indicator only (recording) */
+  --vd-on-accent: #06201b;                        /* text on accent · ≥4.5:1 */
+  --vd-hair-strong: rgba(255,255,255,.2);        /* stronger inner edge on accent-filled chips */
+
+  /* geometry */
+  --vd-fab:       56px;
+  --vd-pod:       44px;                           /* ≥ touch guideline · clear gaps between pods */
+  --vd-radius:    76px;                           /* arc radius from the hub centre */
+  --vd-caption-r: 112px;                          /* (reserved) fan caption radius */
+  --vd-hint-r:    46px;                           /* first-run glints just outside the FAB */
+  --vd-ease:      cubic-bezier(.32,.86,.28,1);     /* fast out, long settle */
+
+  position: absolute; z-index: 60;               /* floats above the player */
+  width: var(--vd-fab); height: var(--vd-fab);
+  pointer-events: none;                          /* the container never blocks the video */
+}
+/* (the container stays click-through; the interactive elements re-enable it) */
+
+/* ── layout · which side the FAB hugs. The FAB sits high enough that the
+      down-fan (platforms) clears the player's own control bar. ── */
+.vdock[data-dir="right"] {
+  right: calc(env(safe-area-inset-right, 0px) + 20px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 188px);
+}
+.vdock[data-dir="left"] {
+  left: calc(env(safe-area-inset-left, 0px) + 20px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 188px);
+}
+
+/* ── the FAB · a 3-way joystick · no tap-highlight, no scroll hijack ── */
+.vdock__hub {
+  position: absolute; inset: 0;
+  display: grid; place-items: center;
+  border: 0; border-radius: 99px;
+  background: linear-gradient(150deg, var(--vd-surface-2), var(--vd-surface));
+  box-shadow: 0 10px 26px -8px var(--vd-shadow), inset 0 0 0 1px var(--vd-hair);
+  color: var(--vd-on-surf);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;                            /* swipes on the FAB never scroll the page */
+  user-select: none; -webkit-user-select: none;
+  transition: transform .2s var(--vd-ease), box-shadow .3s var(--vd-ease);
+  pointer-events: auto;
+  will-change: transform;
+}
+.vdock__hub:focus-visible {
+  outline: 2.5px solid var(--vd-accent);
+  outline-offset: 3px;                            /* appears instantly, never fades in */
+}
+.vdock__hub:active { transform: scale(.94); }
+@media (hover: hover) {
+  .vdock__hub:hover {
+    box-shadow: 0 12px 30px -8px var(--vd-shadow), 0 0 0 6px var(--vd-glow-ring),
+                inset 0 0 0 1px var(--vd-hair);
+  }
+}
+.vdock__hub svg { width: 24px; height: 24px; position: relative; z-index: 1; transition: transform .45s var(--vd-ease); }
+/* the "+" morphs into "×" while any level is open */
+.vdock[aria-expanded="true"] .vdock__hub svg { transform: rotate(45deg); }
+.vdock[aria-expanded="true"] .vdock__hub {
+  box-shadow: 0 10px 30px -8px var(--vd-shadow), 0 0 0 6px var(--vd-glow-ring),
+              inset 0 0 0 1px var(--vd-hair);
+}
+
+/* the current-platform badge on the FAB */
+.vdock__hub .vdock__hub-badge {
+  position: absolute; top: 4px; left: 4px; z-index: 1;
+  width: 9px; height: 9px; border-radius: 99px;
+  box-shadow: 0 0 0 2px var(--vd-surface);
+}
+.vdock__hub .vdock__hub-badge[hidden] { display: none; }
+
+/* ── arc-title ring · the three level titles curve around the FAB, each in its
+      own direction (内容 top · 栏目 left · 平台 bottom) → the hub reads as a
+      compass. The open fan's title lights up. ── */
+.vdock__ring {
+  position: absolute; left: 50%; top: 50%;
+  width: 76px; height: 76px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  overflow: visible;
+}
+.vdock__ring-title {
+  font-family: inherit; font-size: 7px; font-weight: 600; letter-spacing: .08em;
+  fill: var(--vd-mute);
+  opacity: .8;
+  transition: fill .2s var(--vd-ease), opacity .2s var(--vd-ease);
+}
+.vdock[data-open="down"] .vdock__ring-title[data-dir="down"],
+.vdock[data-open="left"] .vdock__ring-title[data-dir="left"],
+.vdock[data-open="up"]   .vdock__ring-title[data-dir="up"] {
+  fill: var(--vd-accent);
+  opacity: 1;
+}
+
+/* ── a fan · one per level · same box as the FAB, so the pods orbit the hub.
+      The container is always click-through (so it never blocks the FAB); only
+      the pods of the ACTIVE fan are interactive. ── */
+.vdock__fan {
+  position: absolute; inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  --vd-radius: 10px;                     /* closed: pods hug the hub (bloomed out when active) */
+  transition: opacity .24s var(--vd-ease);
+}
+.vdock__fan.is-active {
+  opacity: 1;
+  --vd-radius: 76px;                     /* open: pods ride the arc around the hub */
+}
+
+/* ── a fan pod · compact circle · orbits the hub centre (upright) ── */
+.vdock__chip {
+  position: absolute; left: 50%; top: 50%;
+  width: var(--vd-pod); height: var(--vd-pod);
+  margin: calc(var(--vd-pod) / -2) 0 0 calc(var(--vd-pod) / -2);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1px;
+  border: 1.5px solid transparent;
+  border-radius: 99px;
+  background: var(--vd-surface-2);
+  color: var(--vd-on-surf);
+  font-family: inherit; font-size: 9px; font-weight: 600; letter-spacing: 0;
+  line-height: 1.05; text-align: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transform: rotate(var(--a, 0deg)) translateX(var(--vd-radius)) rotate(calc(-1 * var(--a, 0deg)));
+  transition: transform .3s var(--vd-ease) var(--d, 0ms),
+              background .18s var(--vd-ease), box-shadow .2s var(--vd-ease), filter .12s var(--vd-ease);
+  pointer-events: none;
+}
+.vdock__fan.is-active .vdock__chip { pointer-events: auto; }
+.vdock__chip svg { width: 16px; height: 16px; flex: none; opacity: .9; }
+.vdock__chip:active { filter: brightness(1.25); }    /* press feedback without touching the orbit transform */
+.vdock__chip:focus-visible {
+  outline: 2.5px solid var(--vd-accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .vdock__chip:hover { background: color-mix(in srgb, var(--vd-accent) 8%, var(--vd-surface-2)); }
+}
+
+/* brand pods · level-1 platforms wear their brand (tinted, not a solid block) */
+.vdock__chip--brand {
+  background: linear-gradient(150deg,
+    color-mix(in srgb, var(--vd-brand) 26%, var(--vd-surface-2)),
+    color-mix(in srgb, var(--vd-brand) 10%, var(--vd-surface)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--vd-brand) 40%, transparent);
+}
+.vdock__chip--brand svg { color: color-mix(in srgb, var(--vd-brand) 60%, var(--vd-on-surf)); }
+
+/* action pods · a trigger, not a place — dashed edge reads as "does something" */
+.vdock__chip--action {
+  background: transparent;
+  border: 1.5px dashed var(--vd-hair-strong);
+  color: var(--vd-mute);
+}
+.vdock__chip--action svg { color: var(--vd-mute); }
+
+/* the current location · accent ring + corner dot so you always see where you are */
+.vdock__chip.is-current {
+  box-shadow: inset 0 0 0 2px var(--vd-accent), inset 0 0 0 3.5px var(--vd-surface);
+  border-color: var(--vd-accent);
+}
+.vdock__chip.is-current::after {
+  content: ""; position: absolute; top: 5px; right: 5px;
+  width: 5px; height: 5px; border-radius: 99px;
+  background: var(--vd-accent);
+  box-shadow: 0 0 0 2px var(--vd-surface);
+}
+.vdock__chip.is-current svg { color: var(--vd-accent); }
+
+/* ── breadcrumb · where you are, persistent, bottom-center of the host
+      (kept away from the fans so it never collides with them) ── */
+.vdock__crumb {
+  position: absolute;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 86px);
+  left: 50%;
+  transform: translateX(-50%) translateY(6px);
+  font-size: 10.5px; font-weight: 600; letter-spacing: .01em;
+  white-space: nowrap;
+  color: var(--vd-on-surf);
+  background: var(--vd-surface-2);
+  border: 1px solid var(--vd-hair);
+  padding: 3px 9px; border-radius: 99px;
+  opacity: 0; pointer-events: none;
+  transition: opacity .25s var(--vd-ease), transform .25s var(--vd-ease);
+}
+.vdock__crumb.is-on { opacity: 1; transform: translateX(-50%) translateY(0); }
+.vdock__crumb-seg { transition: color .2s var(--vd-ease); }
+.vdock__crumb-seg.is-ctx { color: var(--vd-accent); }
+.vdock__crumb-dot { opacity: .6; margin: 0 3px; }
+.vdock__crumb-dot:first-child { display: none; }
+
+/* ── first-run hint · three direction glints (point at the real fan spokes)
+      + a pill · shows once, dismisses on first interaction ── */
+.vdock__hint {
+  position: absolute; inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .4s var(--vd-ease);
+}
+.vdock.is-hint .vdock__hint { opacity: 1; }
+.vdock__hint-chev {
+  position: absolute; left: 50%; top: 50%;
+  width: 14px; height: 14px; margin: -7px 0 0 -7px;
+  color: var(--vd-accent);
+  transform: rotate(var(--a, 0deg)) translateX(var(--vd-hint-r));
+  animation: vd-hint 1.8s ease-in-out infinite;
+}
+.vdock__hint-chev svg { width: 14px; height: 14px; }
+@keyframes vd-hint {
+  0%, 100% { opacity: .25; }
+  50%      { opacity: 1; }
+}
+.vdock__hint-pill {
+  position: absolute; top: calc(100% + 8px); right: 0;
+  font-size: 9px; font-weight: 600; letter-spacing: .02em;
+  white-space: nowrap;
+  color: var(--vd-on-surf);
+  background: var(--vd-surface-2);
+  border: 1px solid var(--vd-hair);
+  padding: 4px 10px; border-radius: 99px;
+  box-shadow: 0 8px 20px -8px var(--vd-shadow);
+}
+
+/* ── reduced motion · terminal states, nothing depends on a tween ── */
+@media (prefers-reduced-motion: reduce) {
+  .vdock__hub, .vdock__fan, .vdock__chip, .vdock__crumb, .vdock__hint, .vdock__crumb-seg {
+    transition-duration: .01ms !important;
+    transition-delay: 0s !important;
+  }
+  .vdock__hint-chev { animation: none; opacity: .7; }
+}
